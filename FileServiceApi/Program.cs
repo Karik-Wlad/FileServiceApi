@@ -4,6 +4,17 @@ using Amazon.S3;
 
 var builder = WebApplication.CreateBuilder(args);
 
+// Увеличиваем лимиты для загрузки больших файлов (до 50 МБ)
+builder.Services.Configure<Microsoft.AspNetCore.Http.Features.FormOptions>(options =>
+{
+    options.MultipartBodyLengthLimit = 52428800; // 50 МБ в байтах
+});
+
+builder.WebHost.ConfigureKestrel(options =>
+{
+    options.Limits.MaxRequestBodySize = 52428800; // 50 МБ в байтах
+});
+
 // Настройка для облака: берем порт из переменной окружения (для Render), либо 8080 по умолчанию
 var port = Environment.GetEnvironmentVariable("PORT") ?? "8080";
 builder.WebHost.UseUrls($"http://*:{port}");
