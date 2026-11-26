@@ -38,16 +38,23 @@ namespace FileServiceApi.Controllers
             // 2. Загружаем файл в Supabase (S3)
             using (var stream = request.File.OpenReadStream())
             {
+                // 1. Читаем файл в память, чтобы узнать его точный размер
+                using var memoryStream = new MemoryStream();
+                await request.File.CopyToAsync(memoryStream);
+                memoryStream.Position = 0; // Возвращаем курсор в начало
+
+                // 2. Отправляем в S3
                 var putRequest = new PutObjectRequest
                 {
                     BucketName = bucketName,
                     Key = uniqueFileName,
-                    InputStream = stream,
+                    InputStream = memoryStream, // <-- Передаем поток из памяти
                     ContentType = request.File.ContentType,
-                    DisablePayloadSigning = true, // Отключаем подпись, чтобы Supabase нормально принял файл
-                     UseChunkEncoding = false
+                    UseChunkEncoding = false
                 };
+
                 putRequest.Headers.ContentLength = request.File.Length;
+
                 await _s3Client.PutObjectAsync(putRequest);
             }
 
