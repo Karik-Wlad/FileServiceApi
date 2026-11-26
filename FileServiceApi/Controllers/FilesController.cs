@@ -46,6 +46,7 @@ namespace FileServiceApi.Controllers
                     ContentType = request.File.ContentType,
                     DisablePayloadSigning = true // Отключаем подпись, чтобы Supabase нормально принял файл
                 };
+                putRequest.Headers.ContentLength = request.File.Length;
                 await _s3Client.PutObjectAsync(putRequest);
             }
 
