@@ -13,5 +13,8 @@ namespace FileServiceApi
 
         [Column("user_id")]
         public int UserId { get; set; }
+
+        [Column("can_edit")]
+        public bool CanEdit { get; set; }
     }
 }

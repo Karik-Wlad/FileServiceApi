@@ -112,15 +112,28 @@ namespace FileServiceApi.Controllers
             return Redirect(file.StoragePath);
         }
         // DELETE: api/files/{id}
-        [HttpDelete("{id}")]
-        public async Task<IActionResult> DeleteFile(int id)
+        [HttpDelete("{id}/user/{userId}")]
+        public async Task<IActionResult> DeleteFile(int id, int userId)
         {
             var file = await _context.Files.FindAsync(id);
             if (file == null) return NotFound("Файл не найден.");
 
-            // 1. Удаляем физический файл из Supabase S3
+            // 1. Проверяем права доступа
+            bool isOwner = file.UserId == userId;
+            bool isEditor = false;
+
+            if (!isOwner)
+            {
+                var access = await _context.Accesses.FirstOrDefaultAsync(a => a.FileId == id && a.UserId == userId);
+                isEditor = access != null && access.CanEdit;
+            }
+
+            // Если не владелец и не редактор — запрещаем удаление
+            if (!isOwner && !isEditor)
+                return StatusCode(403, "У вас нет прав на удаление этого файла.");
+
+            // 2. Удаляем физический файл из Supabase
             var bucketName = _config["SupabaseS3:BucketName"]!;
-            // Достаем имя файла из ссылки (берем всё, что идет после последнего слэша)
             var fileNameInS3 = file.StoragePath.Split('/').Last();
 
             try
@@ -132,40 +145,49 @@ namespace FileServiceApi.Controllers
                 };
                 await _s3Client.DeleteObjectAsync(deleteRequest);
             }
-            catch (Exception ex)
-            {
-                // Если файла в облаке уже нет, просто выводим в лог, но базу чистим
-                Console.WriteLine($"Ошибка удаления из S3: {ex.Message}");
-            }
+            catch { }
 
-            // 2. Удаляем связанные ссылки и доступы из базы
+            // 3. Удаляем связи и саму запись
             var links = _context.Links.Where(l => l.FileId == id);
             _context.Links.RemoveRange(links);
             var accesses = _context.Accesses.Where(a => a.FileId == id);
             _context.Accesses.RemoveRange(accesses);
 
-            // 3. Удаляем запись из базы
             _context.Files.Remove(file);
             await _context.SaveChangesAsync();
 
             return Ok($"Файл '{file.Filename}' успешно удален.");
         }
+
         [HttpGet("user/{userId}")]
         public async Task<IActionResult> GetUserFiles(int userId)
         {
-            // Находим все ID файлов, к которым у пользователя есть доступ
-            var sharedFileIds = await _context.Accesses
-                .Where(a => a.UserId == userId)
-                .Select(a => a.FileId)
-                .ToListAsync();
-
-            // Берем файлы, где он владелец ИЛИ где файл есть в списке расшаренных
+            // Получаем файлы, где пользователь владелец ИЛИ ему дали доступ
             var files = await _context.Files
-                .Where(f => f.UserId == userId || sharedFileIds.Contains(f.Id))
+                .Where(f => f.UserId == userId || _context.Accesses.Any(a => a.FileId == f.Id && a.UserId == userId))
                 .OrderByDescending(f => f.UploadedAt)
                 .ToListAsync();
 
-            return Ok(files);
+            var result = new List<FileDto>();
+
+            foreach (var file in files)
+            {
+                var access = await _context.Accesses
+                    .FirstOrDefaultAsync(a => a.FileId == file.Id && a.UserId == userId);
+
+                result.Add(new FileDto
+                {
+                    Id = file.Id,
+                    Filename = file.Filename,
+                    FileType = file.FileType,
+                    SizeBytes = file.SizeBytes,
+                    ExpiresAt = file.ExpiresAt,
+                    IsOwner = file.UserId == userId, // Если user_id совпадает — он владелец
+                    CanEdit = file.UserId == userId || (access != null && access.CanEdit) // Владелец всегда может редактировать
+                });
+            }
+
+            return Ok(result);
         }
 
         // GET: api/files/download-by-id/{id}
@@ -205,6 +227,7 @@ namespace FileServiceApi.Controllers
         [HttpPost("share")]
         public async Task<IActionResult> ShareFile([FromBody] ShareRequest request)
         {
+
             // 1. Проверяем, существует ли файл
             var file = await _context.Files.FindAsync(request.FileId);
             if (file == null) return NotFound("Файл не найден.");
@@ -223,7 +246,8 @@ namespace FileServiceApi.Controllers
             var access = new Access
             {
                 FileId = request.FileId,
-                UserId = targetUser.Id
+                UserId = targetUser.Id,
+                CanEdit = request.CanEdit
             };
 
             _context.Accesses.Add(access);
@@ -275,5 +299,6 @@ namespace FileServiceApi.Controllers
     {
         public int FileId { get; set; }
         public string TargetEmail { get; set; } = string.Empty;
+        public bool CanEdit { get; set; } = false;
     }
 }
