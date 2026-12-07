@@ -43,7 +43,7 @@ namespace FileServiceApi.Controllers
 
             // 5. Возвращаем результат (ссылку)
             // В реальном приложении тут был бы твой IP или домен, но для теста сгодится localhost
-            var downloadUrl = $"{Request.Scheme}://{Request.Host}/api/files/download/{token}";
+            var downloadUrl = $"{Request.Scheme}://{Request.Host}/api/files/download/{token}";  
 
             return Ok(new { Link = downloadUrl, ExpiresAt = link.ExpiresAt });
         }

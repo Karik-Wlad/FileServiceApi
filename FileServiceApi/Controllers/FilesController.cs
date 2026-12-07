@@ -90,7 +90,7 @@ namespace FileServiceApi.Controllers
             if (link == null)
                 return NotFound("Ссылка не найдена или недействительна.");
 
-            // 2. Проверяем, не истекла ли ссылка (если у неё есть время жизни)
+            // 2. Проверяем, не истекла ли ссылка
             if (link.ExpiresAt.HasValue && link.ExpiresAt.Value < DateTime.Now)
                 return BadRequest("Срок действия ссылки истек.");
 
@@ -103,13 +103,27 @@ namespace FileServiceApi.Controllers
             if (file.ExpiresAt.HasValue && file.ExpiresAt.Value < DateTime.Now)
                 return BadRequest("Срок хранения файла истек. Файл больше недоступен.");
 
-            // 5. Проверяем, существует ли файл физически на диске
-            if (!System.IO.File.Exists(file.StoragePath))
-                return NotFound("Физический файл на сервере отсутствует.");
+            // 5. СКАЧИВАЕМ ИЗ SUPABASE (S3), А НЕ С ДИСКА
+            var bucketName = _config["SupabaseS3:BucketName"]!;
+            var fileNameInS3 = file.StoragePath.Split('/').Last();
 
-            // 6. Отдаем файл клиенту! 
-            // PhysicalFile берет файл с диска и отдает с правильным именем (file.Filename)
-            return Redirect(file.StoragePath);
+            try
+            {
+                var getRequest = new GetObjectRequest
+                {
+                    BucketName = bucketName,
+                    Key = fileNameInS3
+                };
+
+                var response = await _s3Client.GetObjectAsync(getRequest);
+
+                // Отдаем файл прямо в поток телефона/браузера
+                return File(response.ResponseStream, file.FileType, file.Filename);
+            }
+            catch (AmazonS3Exception)
+            {
+                return NotFound("Файл не найден в облачном хранилище.");
+            }
         }
         // DELETE: api/files/{id}
         [HttpDelete("{id}/user/{userId}")]
