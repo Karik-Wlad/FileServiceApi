@@ -32,11 +32,12 @@ namespace FileServiceApi
                             .Where(f => f.ExpiresAt.HasValue && f.ExpiresAt.Value < DateTime.Now)
                             .ToListAsync(stoppingToken);
 
-                        if (expiredFiles.Any())
-                        {
-                            var bucketName = _config["SupabaseS3:BucketName"]!;
+                        var bucketName = _config["SupabaseS3:BucketName"]!;
+                        int deletedCount = 0;
 
-                            foreach (var file in expiredFiles)
+                        foreach (var file in expiredFiles)
+                        {
+                            try
                             {
                                 // 1. Удаляем из облака Supabase
                                 var fileNameInS3 = file.StoragePath.Split('/').Last();
@@ -46,23 +47,33 @@ namespace FileServiceApi
                                 }
                                 catch { /* Если файла уже нет в S3, просто идем дальше */ }
 
-                                // 2. Удаляем связи из базы (links, access)
-                                var links = context.Links.Where(l => l.FileId == file.Id);
-                                context.Links.RemoveRange(links);
-                                var accesses = context.Accesses.Where(a => a.FileId == file.Id);
-                                context.Accesses.RemoveRange(accesses);
+                                // 2. Удаляем связи напрямую в БД (ExecuteDeleteAsync не загружает объекты в память)
+                                await context.Links.Where(l => l.FileId == file.Id).ExecuteDeleteAsync(stoppingToken);
+                                await context.Accesses.Where(a => a.FileId == file.Id).ExecuteDeleteAsync(stoppingToken);
 
                                 // 3. Удаляем запись о файле из базы
                                 context.Files.Remove(file);
+                                await context.SaveChangesAsync(stoppingToken);
+
+                                deletedCount++;
                             }
-                            await context.SaveChangesAsync(stoppingToken);
-                            Console.WriteLine($"Робот-уборщик удалил {expiredFiles.Count} просроченных файлов.");
+                            catch (Exception ex)
+                            {
+                                // Если один файл не удалился, пишем ошибку и идем к следующему
+                                Console.WriteLine($"Ошибка при удалении файла ID {file.Id}: {ex.InnerException?.Message ?? ex.Message}");
+                                context.Entry(file).State = EntityState.Detached; // Отвязываем от контекста
+                            }
+                        }
+
+                        if (deletedCount > 0)
+                        {
+                            Console.WriteLine($"Робот-уборщик удалил {deletedCount} просроченных файлов.");
                         }
                     }
                 }
                 catch (Exception ex)
                 {
-                    Console.WriteLine($"Ошибка в роботе-уборщике: {ex.Message}");
+                    Console.WriteLine($"Критическая ошибка в роботе-уборщике: {ex.Message}");
                 }
 
                 // Спим 1 минуту перед следующей проверкой
