@@ -176,30 +176,23 @@ namespace FileServiceApi.Controllers
         [HttpGet("user/{userId}")]
         public async Task<IActionResult> GetUserFiles(int userId)
         {
-            // Получаем файлы, где пользователь владелец ИЛИ ему дали доступ
-            var files = await _context.Files
+            // Делаем всё одним запросом! EF Core сам сгенерирует правильный SQL с подзапросами
+            var result = await _context.Files
                 .Where(f => f.UserId == userId || _context.Accesses.Any(a => a.FileId == f.Id && a.UserId == userId))
                 .OrderByDescending(f => f.UploadedAt)
-                .ToListAsync();
-
-            var result = new List<FileDto>();
-
-            foreach (var file in files)
-            {
-                var access = await _context.Accesses
-                    .FirstOrDefaultAsync(a => a.FileId == file.Id && a.UserId == userId);
-
-                result.Add(new FileDto
+                .Select(f => new FileDto
                 {
-                    Id = file.Id,
-                    Filename = file.Filename,
-                    FileType = file.FileType,
-                    SizeBytes = file.SizeBytes,
-                    ExpiresAt = file.ExpiresAt,
-                    IsOwner = file.UserId == userId, // Если user_id совпадает — он владелец
-                    CanEdit = file.UserId == userId || (access != null && access.CanEdit) // Владелец всегда может редактировать
-                });
-            }
+                    Id = f.Id,
+                    Filename = f.Filename,
+                    FileType = f.FileType,
+                    SizeBytes = f.SizeBytes,
+                    ExpiresAt = f.ExpiresAt,
+                    // Владелец ли это?
+                    IsOwner = f.UserId == userId,
+                    // Может ли редактировать? (Если владелец ИЛИ есть запись в access с флагом can_edit = true)
+                    CanEdit = f.UserId == userId || _context.Accesses.Any(a => a.FileId == f.Id && a.UserId == userId && a.CanEdit)
+                })
+                .ToListAsync();
 
             return Ok(result);
         }
