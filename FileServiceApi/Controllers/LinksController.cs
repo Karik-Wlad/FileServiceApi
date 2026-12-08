@@ -20,15 +20,12 @@ namespace FileServiceApi.Controllers
         [HttpPost("generate")]
         public async Task<IActionResult> GenerateLink([FromBody] LinkRequest request)
         {
-            // 1. Проверяем, существует ли такой файл в базе
             var file = await _context.Files.FindAsync(request.FileId);
             if (file == null)
                 return NotFound("Файл не найден.");
 
-            // 2. Генерируем уникальный токен (случайную строку)
             var token = Guid.NewGuid().ToString("N").Substring(0, 16);
 
-            // 3. Создаем объект ссылки
             var link = new Link
             {
                 FileId = request.FileId,
@@ -37,14 +34,24 @@ namespace FileServiceApi.Controllers
                 ExpiresAt = request.ExpiresAt
             };
 
-            // 4. Сохраняем в базу
             _context.Links.Add(link);
-            await _context.SaveChangesAsync();
 
-            // 5. Возвращаем результат (ссылку)
-            // В реальном приложении тут был бы твой IP или домен, но для теста сгодится localhost
-            var downloadUrl = $"{Request.Scheme}://{Request.Host}/api/files/download/{token}";  
+            try
+            {
+                // Пытаемся сохранить. В этот момент сработает наш триггер.
+                await _context.SaveChangesAsync();
+            }
+            catch (DbUpdateException ex) // Ловим ошибку от базы данных
+            {
+                // Если внутри ошибки есть текст от нашего триггера, возвращаем его
+                if (ex.InnerException != null && ex.InnerException.Message.Contains("Нельзя создать ссылку"))
+                {
+                    return BadRequest("Нельзя создать ссылку на просроченный файл.");
+                }
+                return BadRequest("Ошибка базы данных при создании ссылки.");
+            }
 
+            var downloadUrl = $"{Request.Scheme}://{Request.Host}/api/files/download/{token}";
             return Ok(new { Link = downloadUrl, ExpiresAt = link.ExpiresAt });
         }
     }
