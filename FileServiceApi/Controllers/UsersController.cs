@@ -9,8 +9,6 @@ namespace FileServiceApi.Controllers
     public class UsersController : ControllerBase
     {
         private readonly AppDbContext _context;
-
-        // Подключаем наш "мозг" базы данных
         public UsersController(AppDbContext context)
         {
             _context = context;
@@ -20,7 +18,6 @@ namespace FileServiceApi.Controllers
         [HttpGet]
         public async Task<IActionResult> GetUsers()
         {
-            // Идём в базу данных и берём всех пользователей
             var users = await _context.Users.ToListAsync();
             return Ok(users);
         }
@@ -30,10 +27,7 @@ namespace FileServiceApi.Controllers
         [HttpPost("login")]
         public async Task<IActionResult> Login([FromBody] LoginRequest request)
         {
-            // 1. Ищем пользователя в базе по GoogleId
             var user = await _context.Users.FirstOrDefaultAsync(u => u.GoogleId == request.GoogleId);
-
-            // 2. Если пользователя нет — создаем нового
             if (user == null)
             {
                 user = new User
@@ -43,19 +37,12 @@ namespace FileServiceApi.Controllers
                     Name = request.Name
                 };
                 _context.Users.Add(user);
-                await _context.SaveChangesAsync(); // Сохраняем, чтобы база выдала ему ID
+                await _context.SaveChangesAsync();
             }
-
-            // 3. Возвращаем пользователя (включая его ID из базы)
             return Ok(user);
         }
-
-
-
-
     }
 
-    // Класс для приема данных от Android
     public class LoginRequest
     {
         public string GoogleId { get; set; } = string.Empty;

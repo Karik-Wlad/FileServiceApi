@@ -18,7 +18,6 @@ namespace FileServiceApi
 
         protected override async Task ExecuteAsync(CancellationToken stoppingToken)
         {
-            // Робот просыпается каждую минуту
             while (!stoppingToken.IsCancellationRequested)
             {
                 try
@@ -26,8 +25,6 @@ namespace FileServiceApi
                     using (var scope = _serviceProvider.CreateScope())
                     {
                         var context = scope.ServiceProvider.GetRequiredService<AppDbContext>();
-
-                        // Ищем файлы, у которых время жизни уже истекло
                         var expiredFiles = await context.Files
                             .Where(f => f.ExpiresAt.HasValue && f.ExpiresAt.Value < DateTime.Now)
                             .ToListAsync(stoppingToken);
@@ -39,19 +36,16 @@ namespace FileServiceApi
                         {
                             try
                             {
-                                // 1. Удаляем из облака Supabase
                                 var fileNameInS3 = file.StoragePath.Split('/').Last();
                                 try
                                 {
                                     await _s3Client.DeleteObjectAsync(bucketName, fileNameInS3, stoppingToken);
                                 }
-                                catch { /* Если файла уже нет в S3, просто идем дальше */ }
+                                catch {}
 
-                                // 2. Удаляем связи напрямую в БД (ExecuteDeleteAsync не загружает объекты в память)
                                 await context.Links.Where(l => l.FileId == file.Id).ExecuteDeleteAsync(stoppingToken);
                                 await context.Accesses.Where(a => a.FileId == file.Id).ExecuteDeleteAsync(stoppingToken);
 
-                                // 3. Удаляем запись о файле из базы
                                 context.Files.Remove(file);
                                 await context.SaveChangesAsync(stoppingToken);
 
@@ -59,9 +53,8 @@ namespace FileServiceApi
                             }
                             catch (Exception ex)
                             {
-                                // Если один файл не удалился, пишем ошибку и идем к следующему
                                 Console.WriteLine($"Ошибка при удалении файла ID {file.Id}: {ex.InnerException?.Message ?? ex.Message}");
-                                context.Entry(file).State = EntityState.Detached; // Отвязываем от контекста
+                                context.Entry(file).State = EntityState.Detached;
                             }
                         }
 
@@ -76,7 +69,6 @@ namespace FileServiceApi
                     Console.WriteLine($"Критическая ошибка в роботе-уборщике: {ex.Message}");
                 }
 
-                // Спим 1 минуту перед следующей проверкой
                 await Task.Delay(TimeSpan.FromMinutes(1), stoppingToken);
             }
         }

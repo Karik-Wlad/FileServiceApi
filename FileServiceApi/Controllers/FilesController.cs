@@ -22,7 +22,6 @@ namespace FileServiceApi.Controllers
             _config = config;
         }
 
-        // POST: api/files/upload
         [HttpPost("upload")]
         public async Task<IActionResult> UploadFile([FromForm] FileUploadRequest request)
         {
@@ -31,24 +30,20 @@ namespace FileServiceApi.Controllers
             if (request.File.Length > 50 * 1024 * 1024)
                 return BadRequest("Файл слишком большой. Максимум 50 МБ.");
 
-            // 1. Генерируем уникальное имя файла
             var uniqueFileName = Guid.NewGuid().ToString() + Path.GetExtension(request.File.FileName);
             var bucketName = _config["SupabaseS3:BucketName"]!;
 
-            // 2. Загружаем файл в Supabase (S3)
             using (var stream = request.File.OpenReadStream())
             {
-                // 1. Читаем файл в память, чтобы узнать его точный размер
                 using var memoryStream = new MemoryStream();
                 await request.File.CopyToAsync(memoryStream);
-                memoryStream.Position = 0; // Возвращаем курсор в начало
+                memoryStream.Position = 0;
 
-                // 2. Отправляем в S3
                 var putRequest = new PutObjectRequest
                 {
                     BucketName = bucketName,
                     Key = uniqueFileName,
-                    InputStream = memoryStream, // <-- Передаем поток из памяти
+                    InputStream = memoryStream,
                     ContentType = request.File.ContentType,
                     UseChunkEncoding = false
                 };
@@ -58,20 +53,17 @@ namespace FileServiceApi.Controllers
                 await _s3Client.PutObjectAsync(putRequest);
             }
 
-            // 3. Формируем публичную ссылку на файл
-            // Извлекаем ID проекта из Endpoint (oxsbkkjswixyeiiejsrm)
             var endpoint = _config["SupabaseS3:Endpoint"]!;
             var projectId = endpoint.Replace("https://", "").Split('.')[0];
             var publicUrl = $"https://{projectId}.supabase.co/storage/v1/object/public/{bucketName}/{uniqueFileName}";
 
-            // 4. Сохраняем информацию в базу данных (вместо пути теперь ссылка)
             var fileEntity = new FileEntity
             {
                 UserId = request.UserId,
                 Filename = request.File.FileName,
                 FileType = request.File.ContentType,
                 SizeBytes = request.File.Length,
-                StoragePath = publicUrl, // <-- Теперь тут ссылка
+                StoragePath = publicUrl,
                 UploadedAt = DateTime.Now,
                 ExpiresAt = request.ExpiresAt
             };
@@ -81,29 +73,23 @@ namespace FileServiceApi.Controllers
 
             return Ok(fileEntity);
         }
-        // GET: api/files/download/{token}
         [HttpGet("download/{token}")]
         public async Task<IActionResult> DownloadFile(string token)
         {
-            // 1. Ищем ссылку в базе по токену
             var link = await _context.Links.FirstOrDefaultAsync(l => l.Token == token);
             if (link == null)
                 return NotFound("Ссылка не найдена или недействительна.");
 
-            // 2. Проверяем, не истекла ли ссылка
             if (link.ExpiresAt.HasValue && link.ExpiresAt.Value < DateTime.Now)
                 return BadRequest("Срок действия ссылки истек.");
 
-            // 3. Ищем сам файл в базе
             var file = await _context.Files.FindAsync(link.FileId);
             if (file == null)
                 return NotFound("Файл был удален из системы.");
 
-            // 4. Проверяем, не истек ли срок хранения самого файла
             if (file.ExpiresAt.HasValue && file.ExpiresAt.Value < DateTime.Now)
                 return BadRequest("Срок хранения файла истек. Файл больше недоступен.");
 
-            // 5. СКАЧИВАЕМ ИЗ SUPABASE (S3), А НЕ С ДИСКА
             var bucketName = _config["SupabaseS3:BucketName"]!;
             var fileNameInS3 = file.StoragePath.Split('/').Last();
 
@@ -117,7 +103,6 @@ namespace FileServiceApi.Controllers
 
                 var response = await _s3Client.GetObjectAsync(getRequest);
 
-                // Отдаем файл прямо в поток телефона/браузера
                 return File(response.ResponseStream, file.FileType, file.Filename);
             }
             catch (AmazonS3Exception)
@@ -125,14 +110,12 @@ namespace FileServiceApi.Controllers
                 return NotFound("Файл не найден в облачном хранилище.");
             }
         }
-        // DELETE: api/files/{id}
         [HttpDelete("{id}/user/{userId}")]
         public async Task<IActionResult> DeleteFile(int id, int userId)
         {
             var file = await _context.Files.FindAsync(id);
             if (file == null) return NotFound("Файл не найден.");
 
-            // 1. Проверяем права доступа
             bool isOwner = file.UserId == userId;
             bool isEditor = false;
 
@@ -142,11 +125,9 @@ namespace FileServiceApi.Controllers
                 isEditor = access != null && access.CanEdit;
             }
 
-            // Если не владелец и не редактор — запрещаем удаление
             if (!isOwner && !isEditor)
                 return StatusCode(403, "У вас нет прав на удаление этого файла.");
 
-            // 2. Удаляем физический файл из Supabase
             var bucketName = _config["SupabaseS3:BucketName"]!;
             var fileNameInS3 = file.StoragePath.Split('/').Last();
 
@@ -161,7 +142,6 @@ namespace FileServiceApi.Controllers
             }
             catch { }
 
-            // 3. Удаляем связи и саму запись
             var links = _context.Links.Where(l => l.FileId == id);
             _context.Links.RemoveRange(links);
             var accesses = _context.Accesses.Where(a => a.FileId == id);
@@ -176,7 +156,6 @@ namespace FileServiceApi.Controllers
         [HttpGet("user/{userId}")]
         public async Task<IActionResult> GetUserFiles(int userId)
         {
-            // Делаем всё одним запросом! EF Core сам сгенерирует правильный SQL с подзапросами
             var result = await _context.Files
                 .Where(f => f.UserId == userId || _context.Accesses.Any(a => a.FileId == f.Id && a.UserId == userId))
                 .OrderByDescending(f => f.UploadedAt)
@@ -187,9 +166,7 @@ namespace FileServiceApi.Controllers
                     FileType = f.FileType,
                     SizeBytes = f.SizeBytes,
                     ExpiresAt = f.ExpiresAt,
-                    // Владелец ли это?
                     IsOwner = f.UserId == userId,
-                    // Может ли редактировать? (Если владелец ИЛИ есть запись в access с флагом can_edit = true)
                     CanEdit = f.UserId == userId || _context.Accesses.Any(a => a.FileId == f.Id && a.UserId == userId && a.CanEdit)
                 })
                 .ToListAsync();
@@ -197,7 +174,6 @@ namespace FileServiceApi.Controllers
             return Ok(result);
         }
 
-        // GET: api/files/download-by-id/{id}
         [HttpGet("download-by-id/{id}")]
         public async Task<IActionResult> DownloadFileById(int id)
         {
@@ -212,7 +188,6 @@ namespace FileServiceApi.Controllers
 
             try
             {
-                // Запрашиваем файл из S3
                 var getRequest = new GetObjectRequest
                 {
                     BucketName = bucketName,
@@ -221,7 +196,6 @@ namespace FileServiceApi.Controllers
 
                 var response = await _s3Client.GetObjectAsync(getRequest);
 
-                // Отдаем файл прямо в поток телефона
                 return File(response.ResponseStream, file.FileType, file.Filename);
             }
             catch (AmazonS3Exception)
@@ -230,26 +204,21 @@ namespace FileServiceApi.Controllers
             }
         }
 
-        // POST: api/files/share
         [HttpPost("share")]
         public async Task<IActionResult> ShareFile([FromBody] ShareRequest request)
         {
 
-            // 1. Проверяем, существует ли файл
             var file = await _context.Files.FindAsync(request.FileId);
             if (file == null) return NotFound("Файл не найден.");
 
-            // 2. Ищем пользователя, которому хотим дать доступ, по Email
             var targetUser = await _context.Users.FirstOrDefaultAsync(u => u.Email == request.TargetEmail);
             if (targetUser == null) return NotFound("Пользователь с таким email не найден в системе.");
 
-            // 3. Проверяем, не выдали ли мы уже доступ этому пользователю
             var existingAccess = await _context.Accesses
                 .FirstOrDefaultAsync(a => a.FileId == request.FileId && a.UserId == targetUser.Id);
 
             if (existingAccess != null) return BadRequest("Доступ этому пользователю уже предоставлен.");
 
-            // 4. Создаем запись о доступе
             var access = new Access
             {
                 FileId = request.FileId,
@@ -263,12 +232,9 @@ namespace FileServiceApi.Controllers
             return Ok($"Доступ к файлу '{file.Filename}' предоставлен пользователю {targetUser.Email}.");
         }
 
-        // GET: api/files/{fileId}/access
-        // Получить список тех, кому открыт доступ к файлу
         [HttpGet("{fileId}/access")]
         public async Task<IActionResult> GetFileAccess(int fileId)
         {
-            // Соединяем таблицу доступов с таблицей пользователей, чтобы получить email
             var accesses = await _context.Accesses
                 .Where(a => a.FileId == fileId)
                 .Join(_context.Users,
@@ -280,8 +246,6 @@ namespace FileServiceApi.Controllers
             return Ok(accesses);
         }
 
-        // DELETE: api/files/{fileId}/access/{userId}
-        // Отозвать доступ у пользователя
         [HttpDelete("{fileId}/access/{userId}")]
         public async Task<IActionResult> RevokeAccess(int fileId, int userId)
         {

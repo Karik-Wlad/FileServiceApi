@@ -39,12 +39,10 @@ namespace FileServiceApi.Controllers
 
             try
             {
-                // Пытаемся сохранить. В этот момент сработает наш триггер.
                 await _context.SaveChangesAsync();
             }
-            catch (DbUpdateException ex) // Ловим ошибку от базы данных
+            catch (DbUpdateException ex)
             {
-                // Если внутри ошибки есть текст от нашего триггера, возвращаем его
                 if (ex.InnerException != null && ex.InnerException.Message.Contains("Нельзя создать ссылку"))
                 {
                     return BadRequest("Нельзя создать ссылку на просроченный файл.");
@@ -56,8 +54,6 @@ namespace FileServiceApi.Controllers
             return Ok(new { Link = downloadUrl, ExpiresAt = link.ExpiresAt });
         }
     }
-
-    // Класс для приема данных от клиента
     public class LinkRequest
     {
         public int FileId { get; set; }
