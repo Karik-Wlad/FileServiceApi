@@ -30,7 +30,7 @@ namespace FileServiceApi.Controllers
             {
                 FileId = request.FileId,
                 Token = token,
-                CreatedAt = DateTime.Now,
+                CreatedAt = DateTime.UtcNow,
                 ExpiresAt = request.ExpiresAt
             };
 

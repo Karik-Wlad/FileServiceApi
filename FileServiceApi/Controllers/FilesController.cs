@@ -64,7 +64,7 @@ namespace FileServiceApi.Controllers
                 FileType = request.File.ContentType,
                 SizeBytes = request.File.Length,
                 StoragePath = publicUrl,
-                UploadedAt = DateTime.Now,
+                UploadedAt = DateTime.UtcNow,
                 ExpiresAt = request.ExpiresAt
             };
 
@@ -80,14 +80,14 @@ namespace FileServiceApi.Controllers
             if (link == null)
                 return NotFound("Ссылка не найдена или недействительна.");
 
-            if (link.ExpiresAt.HasValue && link.ExpiresAt.Value < DateTime.Now)
+            if (link.ExpiresAt.HasValue && link.ExpiresAt.Value < DateTime.UtcNow)
                 return BadRequest("Срок действия ссылки истек.");
 
             var file = await _context.Files.FindAsync(link.FileId);
             if (file == null)
                 return NotFound("Файл был удален из системы.");
 
-            if (file.ExpiresAt.HasValue && file.ExpiresAt.Value < DateTime.Now)
+            if (file.ExpiresAt.HasValue && file.ExpiresAt.Value < DateTime.UtcNow)
                 return BadRequest("Срок хранения файла истек. Файл больше недоступен.");
 
             var bucketName = _config["SupabaseS3:BucketName"]!;
@@ -180,7 +180,7 @@ namespace FileServiceApi.Controllers
             var file = await _context.Files.FindAsync(id);
             if (file == null) return NotFound("Файл не найден в базе.");
 
-            if (file.ExpiresAt.HasValue && file.ExpiresAt.Value < DateTime.Now)
+            if (file.ExpiresAt.HasValue && file.ExpiresAt.Value < DateTime.UtcNow)
                 return BadRequest("Срок хранения файла истек.");
 
             var bucketName = _config["SupabaseS3:BucketName"]!;

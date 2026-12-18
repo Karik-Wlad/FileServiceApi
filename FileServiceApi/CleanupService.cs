@@ -26,7 +26,7 @@ namespace FileServiceApi
                     {
                         var context = scope.ServiceProvider.GetRequiredService<AppDbContext>();
                         var expiredFiles = await context.Files
-                            .Where(f => f.ExpiresAt.HasValue && f.ExpiresAt.Value < DateTime.Now)
+                            .Where(f => f.ExpiresAt.HasValue && f.ExpiresAt.Value < DateTime.UtcNow)
                             .ToListAsync(stoppingToken);
 
                         var bucketName = _config["SupabaseS3:BucketName"]!;

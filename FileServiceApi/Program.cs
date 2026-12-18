@@ -23,7 +23,7 @@ var connectionString = builder.Configuration.GetConnectionString("DefaultConnect
 Console.WriteLine($"DEBUG_CONNECTION_STRING: {connectionString}");
 
 builder.Services.AddDbContext<AppDbContext>(options =>
-    options.UseMySql(connectionString, ServerVersion.AutoDetect(connectionString)));
+    options.UseNpgsql(connectionString));
 
 var s3Config = builder.Configuration.GetSection("SupabaseS3");
 var s3ClientConfig = new AmazonS3Config
